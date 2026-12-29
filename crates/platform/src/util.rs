@@ -395,8 +395,35 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
+/// Reject UNC/device paths, control characters, and risky URI schemes before calling `ShellExecuteW`.
+fn is_safe_open(target: &str) -> bool {
+    let t = target.trim();
+    if t.is_empty() || t.chars().any(char::is_control) {
+        return false;
+    }
+    if t.starts_with(r"\\") || t.starts_with("//") || t.starts_with(r"\??\") {
+        return false;
+    }
+    let bytes = t.as_bytes();
+    let drive_path = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    if !drive_path {
+        if let Some((scheme, _)) = t.split_once(':') {
+            if !scheme.contains(['\\', '/']) {
+                let s = scheme.to_ascii_lowercase();
+                if matches!(s.as_str(), "file" | "ms-msdt" | "search-ms" | "javascript" | "vbscript" | "data" | "hcp" | "mhtml" | "ms-its" | "its") {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
+    if !is_safe_open(target) {
+        return false;
+    }
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
@@ -718,5 +745,39 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn open_blocks_unc_and_risky_schemes() {
+        for ok in [
+            r"C:\Windows\System32\taskmgr.exe",
+            "https://github.com/fursonek/smooth",
+            "http://localhost:3000",
+            "ms-settings:network-wifi",
+            "ms-screenclip:",
+            "windowsdefender:",
+            "steam://rungameid/570",
+            "claude://code/continue?session=abc",
+            "shell:RecycleBinFolder",
+            "shell:Downloads",
+        ] {
+            assert!(super::is_safe_open(ok), "should allow {ok}");
+        }
+        for bad in [
+            "",
+            "   ",
+            r"\\server\share\file.exe",
+            "//server/share/file.exe",
+            r"\??\C:\Windows\notepad.exe",
+            "file:///C:/Windows/notepad.exe",
+            "FILE:///C:/Windows/notepad.exe",
+            "ms-msdt:/id PCWDiagnostic",
+            "search-ms:query=test",
+            "javascript:alert(1)",
+            "vbscript:msgbox(1)",
+            "data:text/html,hi",
+            "https://example.com/\nline",
+        ] {
+            assert!(!super::is_safe_open(bad), "should block {bad}");
+        }
     }
 }
