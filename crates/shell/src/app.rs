@@ -1010,7 +1010,7 @@ impl App {
                 }
             }
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.shown.menu.is_none() && matches!(self.grab, crate::input::Grab::None) {
                     self.close(false);
                 }
             }
