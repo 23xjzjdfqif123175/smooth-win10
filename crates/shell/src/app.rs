@@ -79,6 +79,8 @@ pub enum Tick {
     Keys,
     /// The next line of the song.
     Line,
+    /// Fade out the inline GPU volume ribbon on the media pill.
+    VolRibbon,
     /// Ask for the words of what has been playing for a moment.
     Lyrics,
     /// A shortcut has rested over another shortcut.
@@ -258,6 +260,17 @@ pub struct Run {
     pub screens: u32,
 }
 
+/// Optimistic state for the inline GPU volume ribbon over the media pill.
+pub struct PillVol {
+    pub exe: String,
+    pub screen: isize,
+    pub level: Option<f32>,
+    pub inline: bool,
+    pub last_sent: Instant,
+    pub until: Instant,
+    pub pending_bump: i32,
+}
+
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -321,6 +334,8 @@ pub struct App {
     pub steps: smooth_core::wheel::Steps,
     /// The window the wheel went to last, and when.
     pub flipped: Option<(isize, Instant)>,
+    /// Inline media-pill volume ribbon state (zero full-pill swap).
+    pub pill_vol: Option<PillVol>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -515,6 +530,7 @@ impl App {
             turned: 0,
             steps: Default::default(),
             flipped: None,
+            pill_vol: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -957,9 +973,13 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                // A card stays while it is pointed at.
-                if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
-                    t.until = t.until.max(now + Duration::from_secs(1));
+                // A notification stays while it is pointed at, whether on a card or in the pill.
+                let over_note = matches!(self.hover, Some((_, Slot::Note, _)));
+                let over_pill = matches!(self.hover, Some((h, Slot::Bar(Island::Pill), _)) if self.screens.iter().any(|s| s.input == h && self.st.pill(s.m.id) == Pill::Toast));
+                if let Some(t) = &mut self.st.toast {
+                    if over_note || over_pill {
+                        t.until = t.until.max(now + Duration::from_secs(1));
+                    }
                 }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
@@ -1016,6 +1036,16 @@ impl App {
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
+            Tick::VolRibbon => {
+                if self.pill_vol.as_ref().is_some_and(|pv| pv.until <= Instant::now()) {
+                    self.pill_vol = None;
+                    for s in &mut self.screens {
+                        s.vol_ribbon_hide(self.motion);
+                    }
+                } else if let Some(until) = self.pill_vol.as_ref().map(|pv| pv.until) {
+                    self.at(Tick::VolRibbon, until);
+                }
+            }
             Tick::Lyrics => self.ask_lyrics(),
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
@@ -1026,7 +1056,7 @@ impl App {
                 }
             }
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.shown.menu.is_none() && matches!(self.grab, crate::input::Grab::None) {
                     self.close(false);
                 }
             }
@@ -1602,7 +1632,32 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
-                let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
+                let stepped = s.stepped.take();
+                let mut ribbon_update: Option<(isize, f32, i32, i32)> = None;
+                let louder = if let Some((exe, x)) = stepped {
+                    if let Some(pv) = self.pill_vol.as_mut().filter(|pv| pv.inline && pv.exe.eq_ignore_ascii_case(&exe)) {
+                        if pv.level.is_none() {
+                            pv.level = Some(x);
+                            let bump = std::mem::take(&mut pv.pending_bump);
+                            let edge_hit = if x >= 0.999 && bump > 0 {
+                                1
+                            } else if x <= 0.001 && bump < 0 {
+                                -1
+                            } else {
+                                0
+                            };
+                            ribbon_update = Some((pv.screen, x, bump, edge_hit));
+                        } else if pv.last_sent.elapsed() > Duration::from_millis(120) && pv.level.is_some_and(|cur| (cur - x).abs() > 0.005) {
+                            pv.level = Some(x);
+                            ribbon_update = Some((pv.screen, x, 0, 0));
+                        }
+                        None
+                    } else {
+                        st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&exe)).and_then(|w| st.owner.get(&w.hwnd)).map(|id| (id.clone(), x))
+                    }
+                } else {
+                    None
+                };
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
@@ -1618,6 +1673,11 @@ impl App {
                     }
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
+                    }
+                }
+                if let Some((screen, x, bump, edge_hit)) = ribbon_update {
+                    if let Some(ov) = self.screens.iter_mut().find(|ov| ov.m.id == screen) {
+                        ov.vol_ribbon_show(&self.st, self.motion, x, bump, edge_hit);
                     }
                 }
                 if louder.is_some() {

@@ -115,6 +115,7 @@ pub enum Msg {
     MoreLimits,
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
+    #[cfg_attr(feature = "offline", allow(dead_code))]
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
@@ -504,12 +505,15 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
+        let mut keep = std::collections::HashSet::new();
         for u in &urls {
             let local = std::path::Path::new(u).is_file();
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
+            let name = format!("{:016x}.ics", hash(u));
+            let copy = dir.join(&name);
             let text = if local {
                 ics::read_file(std::path::Path::new(u), LARGEST).unwrap_or_default()
             } else {
+                keep.insert(name);
                 match os::web::get_up_to(u, LARGEST) {
                     Ok(t) if ics::whole(&t) => {
                         let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
@@ -519,6 +523,13 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
                 }
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+        }
+        // Remove cached copies of calendars that were removed from settings.
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".ics") && !keep.contains(&name) {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(turn, all));
@@ -677,10 +688,10 @@ struct Page {
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
-    kept(&KEPT, url, || os::web::get(url).unwrap_or_default())
+    kept(&KEPT, url, || os::web::get(url).ok())
 }
 /// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
-fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> String {
+fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> Option<String>) -> String {
     {
         let mut pages = pages.lock().unwrap();
         match pages.iter_mut().find(|p| p.url == url) {
@@ -689,11 +700,20 @@ fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> St
             None => pages.push(Page { url: url.into(), text: String::new(), at: None }),
         }
     }
-    let text = get();
-    if let Some(p) = pages.lock().unwrap().iter_mut().find(|p| p.url == url) {
-        (p.text, p.at) = (text.clone(), Some(Instant::now()));
+    let got = get();
+    let mut pages = pages.lock().unwrap();
+    match got {
+        Some(text) => {
+            if let Some(p) = pages.iter_mut().find(|p| p.url == url) {
+                (p.text, p.at) = (text.clone(), Some(Instant::now()));
+            }
+            text
+        }
+        None => {
+            pages.retain(|p| p.url != url);
+            String::new()
+        }
     }
-    text
 }
 type Dated = (std::time::SystemTime, PathBuf);
 fn orca_file() -> Option<Dated> {
@@ -891,9 +911,9 @@ mod tests {
         let pages = Mutex::new(vec![]);
         kept(&pages, "slow", || {
             // While this one is still on its way.
-            assert_eq!(kept(&pages, "quick", || "b".into()), "b");
+            assert_eq!(kept(&pages, "quick", || Some("b".into())), "b");
             assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "");
-            "a".into()
+            Some("a".into())
         });
         for (url, text) in [("slow", "a"), ("quick", "b")] {
             assert_eq!(kept(&pages, url, || unreachable!("asked for again too soon")), text);
@@ -902,7 +922,7 @@ mod tests {
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(std::time::Duration::from_secs(300));
         let text = kept(&pages, "slow", || {
             assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "a");
-            "c".into()
+            Some("c".into())
         });
         assert_eq!(text, "c");
     }

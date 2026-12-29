@@ -1,15 +1,34 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<h1 align="center">Smooth (Windows 10 &amp; 11 Fork)</h1>
+<p align="center">Based on <a href="https://github.com/fursonek/smooth">fursonek/smooth</a> v0.7.1 (GPL-3.0). A floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<p align="center"><a href="https://github.com/23xjzjdfqif123175/smooth-win10/releases">Fork Releases</a> · <a href="https://github.com/fursonek/smooth/releases/latest">Upstream Releases</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
-> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **State: 0.7.1 (Windows 10 & 11 fork).** Tested on Windows 10 (build 19045) and compatible with Windows 11.
+> Run `smooth --try` to test it next to the normal taskbar without changing anything.
+
+### What this fork adds on top of upstream v0.7.1
+
+- **Windows 10 ready out of the box**: ships with upstream v0.7.1 (`Segoe MDL2 Assets` icon fallback, Windows 10 glass blur handling, instant notification polling, and Electron/Discord notification click routing).
+- **Inline GPU volume ribbon on the media pill** ([PR #1773](https://github.com/fursonek/smooth/pull/1773)): scroll over `Pill::Media` to adjust the playing app's volume with DirectComposition springs, a magnetic `%` capsule, and rubber-band edge feedback at `0%` / `100%`, aligned to the controls and clear of cover art.
+- **Hardened HTTPS client**: enforces TLS 1.2/1.3, disables cookies and automatic redirects, verifies HTTPS-only manual redirects, blocks SSRF targets, and caps response sizes while keeping upstream GitHub update checks working by default.
+- **Optional zero-network build**: compile with `cargo build --release --locked --features offline` to remove WinHTTP and all outbound network code completely.
+- **Reliability fixes (open upstream PRs)**: [#1674](https://github.com/fursonek/smooth/pull/1674), [#1675](https://github.com/fursonek/smooth/pull/1675), [#1676](https://github.com/fursonek/smooth/pull/1676), [#1677](https://github.com/fursonek/smooth/pull/1677), [#1678](https://github.com/fursonek/smooth/pull/1678), [#1679](https://github.com/fursonek/smooth/pull/1679), [#1705](https://github.com/fursonek/smooth/pull/1705), [#1706](https://github.com/fursonek/smooth/pull/1706), [#1707](https://github.com/fursonek/smooth/pull/1707), [#1708](https://github.com/fursonek/smooth/pull/1708), [#1709](https://github.com/fursonek/smooth/pull/1709), and [#1710](https://github.com/fursonek/smooth/pull/1710).
+- **Polished Home media player & volume mixer**: tinted album halo, thicker seek bar, and rounded per-app volume bar.
+
+**Building locally**
+
+```powershell
+# Default build (keeps upstream GitHub update checks over hardened HTTPS)
+cargo build --release --locked -p smooth-shell
+
+# Fully offline build (no WinHTTP, zero network imports)
+cargo build --release --locked -p smooth-shell --features offline
+```
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 

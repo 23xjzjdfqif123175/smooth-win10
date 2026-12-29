@@ -4,9 +4,16 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
+#[cfg(feature = "offline")]
+use smooth_core::release::Memory;
+#[cfg(feature = "offline")]
+use smooth_core::release::Release;
+#[cfg(not(feature = "offline"))]
 use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
 use smooth_core::store;
+#[cfg(not(feature = "offline"))]
 use smooth_platform::util::{sha256, thread};
+#[cfg(not(feature = "offline"))]
 use smooth_platform::web;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -15,6 +22,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
 /// What came of looking for a new version.
+#[cfg_attr(feature = "offline", allow(dead_code))]
 pub enum Answer {
     Newest(Release),
     /// There is no release, or none this program could use.
@@ -46,6 +54,7 @@ pub fn clean_beside(exe: &Path) {
     }
 }
 
+#[cfg(not(feature = "offline"))]
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
@@ -57,7 +66,13 @@ pub fn look(link: &Link) {
     });
 }
 
+#[cfg(feature = "offline")]
+pub fn look(link: &Link) {
+    link.send(Msg::Release(Answer::Nothing));
+}
+
 /// Fetch it and put it in place. When that has worked, this program only has to end.
+#[cfg(not(feature = "offline"))]
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
@@ -65,6 +80,13 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
         link.send(Msg::Updated(done));
     });
 }
+
+#[cfg(feature = "offline")]
+pub fn fetch(link: &Link, _r: Release, _trial: bool) {
+    link.send(Msg::Updated(Err("Offline build".into())));
+}
+
+#[cfg(not(feature = "offline"))]
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     let mut told = 0;
     let part = |n: usize| {
@@ -81,6 +103,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+#[cfg_attr(feature = "offline", allow(dead_code))]
 fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
@@ -108,6 +131,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     })
 }
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
+#[cfg_attr(feature = "offline", allow(dead_code))]
 fn make_room(old: &Path, time: Duration) {
     let since = Instant::now();
     while std::fs::remove_file(old).is_err() && old.exists() && since.elapsed() < time {
@@ -115,6 +139,7 @@ fn make_room(old: &Path, time: Duration) {
     }
 }
 /// What a program answers to `--version`, if it does so within a moment.
+#[cfg_attr(feature = "offline", allow(dead_code))]
 fn says(exe: &Path) -> Option<String> {
     let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     // Whoever looks for viruses wants to see a new program first, and may take a while.
@@ -126,6 +151,7 @@ fn says(exe: &Path) -> Option<String> {
     end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 /// `Some(true)`: it has ended well. `None`: it is still running after that time.
+#[cfg_attr(feature = "offline", allow(dead_code))]
 fn wait(p: &mut Child, time: Duration) -> Option<bool> {
     let since = Instant::now();
     loop {
@@ -207,7 +233,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release { version: smooth_core::release::Version(9, 9, 9), notes: vec![], url: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

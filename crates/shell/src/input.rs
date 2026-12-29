@@ -928,7 +928,7 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::App(exe) => {
-                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
+                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe.eq_ignore_ascii_case(exe)) {
                     (x.volume, x.muted) = (v, false);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
@@ -1142,6 +1142,10 @@ impl App {
             return self.next_desk(-steps as isize);
         }
         if matches!(island, Some(Island::Pill | Island::Status)) {
+            // Reset accumulator on direction reversal so small nudges respond right away.
+            if self.turned != 0 && self.turned.signum() != turn.delta.signum() {
+                self.turned = 0;
+            }
             // Fine wheels send many small steps.
             self.turned += turn.delta;
             if keyboard {
@@ -1155,6 +1159,38 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
+                let mon = self.screens[n].m.id;
+                let horizontal_media = island == Some(Island::Pill) && self.st.pill(mon) == Pill::Media && !(self.screens[n].edge.upright() && !self.st.pill_lies(mon));
+                if horizontal_media {
+                    if let Some(exe) = self.playing_audio_exe() {
+                        let now = Instant::now();
+                        let until = now + Duration::from_millis(1100);
+                        let bump = if steps > 0 { 1 } else { -1 };
+                        let cur = self
+                            .pill_vol
+                            .as_ref()
+                            .filter(|pv| pv.exe.eq_ignore_ascii_case(&exe) && pv.until > now)
+                            .and_then(|pv| pv.level)
+                            .or_else(|| self.st.sound.sessions.iter().find(|x| x.exe.eq_ignore_ascii_case(&exe)).map(|x| x.volume));
+                        let _ = self.to.audio.send(audio::Cmd::SessionStep(exe.clone(), steps));
+                        if let Some(cur) = cur {
+                            let next = (cur + steps as f32 / 100.0).clamp(0.0, 1.0);
+                            let edge_hit = if cur >= 0.999 && steps > 0 {
+                                1
+                            } else if cur <= 0.001 && steps < 0 {
+                                -1
+                            } else {
+                                0
+                            };
+                            self.pill_vol = Some(crate::app::PillVol { exe, screen: mon, level: Some(next), inline: true, last_sent: now, until, pending_bump: 0 });
+                            self.screens[n].vol_ribbon_show(&self.st, self.motion, next, bump, edge_hit);
+                        } else {
+                            self.pill_vol = Some(crate::app::PillVol { exe, screen: mon, level: None, inline: true, last_sent: now, until, pending_bump: bump });
+                        }
+                        self.later(Tick::VolRibbon, 1100);
+                        return;
+                    }
+                }
                 self.volume(steps);
             }
             return;
@@ -1195,6 +1231,9 @@ impl App {
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
             if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
+                if let Some(pv) = &mut self.pill_vol {
+                    pv.inline = false;
+                }
                 let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
             }
             return;
@@ -1220,7 +1259,7 @@ impl App {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
             Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
-            Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
+            Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe.eq_ignore_ascii_case(exe)).map(|x| x.volume),
             _ => None,
         }
     }
@@ -1234,6 +1273,19 @@ impl App {
         if let (Some(Ok(Some(p))), true) = (first, keys) {
             self.focus_on(n, slot, p);
         }
+    }
+    /// The audio session executable for the currently playing media source, if known.
+    fn playing_audio_exe(&self) -> Option<String> {
+        let source = self.st.track.as_ref()?.app.as_str();
+        let app = self.st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+        let windows = self.st.wins.iter().flat_map(|w| [w.aumid.as_str(), self.st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
+        let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
+        let sessions = self.st.sound.sessions.iter().map(|s| s.exe.as_str());
+        smooth_core::tasks::media_audio(source, sessions, programs, app.map_or("", |a| a.place.trim_end_matches('\\'))).map(str::to_owned).or_else(|| {
+            let windows = self.st.wins.iter().filter_map(|w| Some((self.st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+            let id = smooth_core::tasks::media_owner(source, windows)?;
+            self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.clone())
+        })
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -1987,9 +2039,23 @@ impl App {
             }
             VK_BACK => self.st.drafts.entry(Field::Filter).or_default().delete(Move::Left),
             _ => {
-                let c = unsafe { char::from_u32(MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_CHAR) & 0xffff) };
-                let Some(c) = c.filter(|c| c.is_alphanumeric() || *c == ' ') else { return };
-                self.st.drafts.entry(Field::Filter).or_default().insert(&c.to_lowercase().to_string());
+                let mut state = [0u8; 256];
+                let mut buf = [0u16; 4];
+                let text = unsafe {
+                    let _ = GetKeyboardState(&mut state);
+                    // Alt is held during Alt+Tab; clear it unless Ctrl is down too (AltGr).
+                    if state[VK_CONTROL.0 as usize] & 0x80 == 0 {
+                        state[VK_MENU.0 as usize] = 0;
+                        state[VK_LMENU.0 as usize] = 0;
+                        state[VK_RMENU.0 as usize] = 0;
+                    }
+                    let scan = MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_VSC);
+                    // Flag 4 leaves Windows' dead-key state alone.
+                    let n = ToUnicode(k.0 as u32, scan, Some(&state), &mut buf, 4);
+                    (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+                };
+                let Some(s) = text.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == ' ')) else { return };
+                self.st.drafts.entry(Field::Filter).or_default().insert(&s.to_lowercase());
             }
         }
         self.filter_switcher();

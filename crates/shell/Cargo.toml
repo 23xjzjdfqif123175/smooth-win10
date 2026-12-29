@@ -11,6 +11,9 @@ license.workspace = true
 name = "smooth"
 path = "src/main.rs"
 
+[features]
+offline = ["smooth-platform/offline"]
+
 [dependencies]
 smooth-core.workspace = true
 smooth-motion.workspace = true

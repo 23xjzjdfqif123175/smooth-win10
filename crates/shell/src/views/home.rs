@@ -260,9 +260,10 @@ fn media(ui: &mut Ui, r: Rect) {
         Act::App(id) => Act::Playing(id),
         other => other,
     });
-    ui.wash(r, 18.0, tint, 0.07);
+    ui.wash(r, 18.0, tint, 0.11);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
+    ui.p.fill(cover.inset(-2.0, -2.0), 15.0, tint.alpha(0.18));
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
@@ -270,6 +271,7 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
         }
     }
+    ui.p.stroke(cover, 13.0, 1.0, c.line);
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
         s.detail = t.title.clone();
@@ -325,12 +327,14 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.text(&ends[0], row.cut_left(w), 11.5, 400, c.dim);
         ui.right(&ends[1], row.cut_right(w), 11.5, 400, c.dim);
         let line = row;
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+        let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
         let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(ui.fixed(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), bar), 2.0, tint);
+        ui.p.fill(bar, 2.5, c.track);
+        ui.p.fill(ui.fixed(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), bar), 2.5, tint);
         if t.can_seek {
-            ui.p.circle(ui.fixed(rect(bar.x + bar.w * v, bar.y, 0.0, 4.0), bar).x, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            let tx = ui.fixed(rect(bar.x + bar.w * v, bar.y, 0.0, 5.0), bar).x;
+            ui.p.circle(tx, bar.cy(), 8.5, tint.alpha(0.24));
+            ui.p.circle(tx, bar.cy(), 5.5, tint.mix(c.text, 0.35));
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
@@ -339,35 +343,44 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-    keys.cut_left(18.0);
-    loudness(ui, keys, &t.app);
+    keys.cut_left(12.0);
+    loudness(ui, keys, &t.app, tint);
 }
 
 /// The volume of the program that plays, not of the computer.
-fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
+fn loudness(ui: &mut Ui, r: Rect, source: &str, tint: smooth_core::color::Color) {
     let (st, c) = (ui.st, ui.c);
     let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
     let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
     let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
     let mixer = &st.sound.sessions;
     let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
-    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
+    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe.eq_ignore_ascii_case(exe))) else { return };
     let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
+    ui.plate(r, r.h / 2.0, c.card);
+    ui.p.stroke(r, r.h / 2.0, 1.0, c.line);
+    let mut inner = r.inset(4.0, 0.0);
     let icon = ui.icon_button(
-        r.cut_left(28.0).center(28.0, 28.0),
+        inner.cut_left(26.0).center(26.0, 26.0),
         if s.muted { g::MUTE } else { super::bar::loud(v) },
         &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }),
         Act::MuteApp(s.exe.clone(), !s.muted),
     );
     icon.role = Role::Toggle(s.muted);
-    let line = rect(r.x + 4.0, r.y, r.w - 10.0, r.h);
-    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-    ui.p.fill(bar, 2.0, c.track);
-    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, c.dim);
-    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
+    let pct = super::bar::percent(v);
+    ui.right(&pct, inner.cut_right(36.0), 11.5, 600, if s.muted { c.faint } else { c.dim });
+    let line = rect(inner.x + 4.0, inner.y, (inner.w - 8.0).max(8.0), inner.h);
+    let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
+    ui.p.fill(bar, 2.5, c.track);
+    if v > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), 2.5, tint);
+    }
+    let tx = bar.x + bar.w * v;
+    ui.p.circle(tx, bar.cy(), 8.0, tint.alpha(0.24));
+    ui.p.circle(tx, bar.cy(), 5.0, if s.muted { c.dim } else { c.text });
     let spot = ui.spot(line, &pair(tr("Volume"), &name), 0.0, Act::Slide(Slide::App(s.exe.clone())));
     (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
-    spot.tip = Some(format!("{name}{}{}", smooth_core::i18n::comma(), super::bar::percent(v)));
+    spot.tip = Some(format!("{name}{}{pct}", smooth_core::i18n::comma()));
 }
 
 pub(super) fn transport_keys(

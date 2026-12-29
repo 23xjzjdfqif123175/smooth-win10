@@ -1181,6 +1181,30 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
+/// Horizontal span `(x0, x1)` aligned to the media content/controls, never overlapping the cover art.
+pub fn media_bar_span(pill_w: f32, keys_w: Option<f32>, rtl: bool) -> (f32, f32) {
+    let right_limit = (pill_w - 20.0).max(COVER + 24.0);
+    let (mut x0, mut x1) = (COVER, right_limit);
+    if let Some(kw) = keys_w {
+        let room = kw - COVER;
+        let left = room - 3.0 * KEY - 14.0;
+        if left < 84.0 {
+            let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
+            let pad = ((room - 8.0 - 3.0 * step) / 2.0).max(0.0);
+            x0 = (COVER + pad + step * 0.5 - 10.0).max(COVER);
+            x1 = (COVER + pad + step * 2.5 + 10.0).min(right_limit);
+        }
+    }
+    if x1 < x0 + 24.0 {
+        x1 = (x0 + 24.0).min(pill_w - 12.0).max(x0);
+    }
+    if rtl {
+        (pill_w - x1, pill_w - x0)
+    } else {
+        (x0, x1)
+    }
+}
+
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
@@ -1281,15 +1305,18 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            if st.cfg.pill.progress && t.duration > 0.0 {
-                f.add(0.0, |ui, _| {
-                    // Along the straight part of the edge.
-                    let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+            let keys = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys);
+            f.add(0.0, |ui, _| {
+                let a = ui.p.area();
+                let keys_w = keys.map(|k| k.width);
+                ui.out.ribbon_span = Some(media_bar_span(a.w, keys_w, st.rtl));
+                if st.cfg.pill.progress && t.duration > 0.0 {
+                    let (x0, x1) = media_bar_span(a.w, keys_w, false);
+                    let line = rect(x0, a.h - 4.5, (x1 - x0).max(2.0), 2.0);
                     ui.p.fill(line, 1.0, c.track);
                     ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
-                });
-            }
+                }
+            });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1301,7 +1328,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
+            let Some(keys) = keys else {
                 if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
@@ -1443,29 +1470,25 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Volume => {
             f.gap(16.0);
-            let v = match &st.louder {
+            let (v, col) = match &st.louder {
                 Some((id, v)) => {
                     f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
-                    *v
+                    (*v, if st.track.is_some() { music_color(st) } else { c.accent })
                 }
                 None => {
                     f.icon(volume_glyph(st), 16.0, c.text);
-                    if st.sound.muted {
-                        0.0
-                    } else {
-                        st.sound.volume
-                    }
+                    (if st.sound.muted { 0.0 } else { st.sound.volume }, c.accent)
                 }
             };
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, col);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
             f.gap(16.0);
             f.icon(g::SUN, 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, c.accent);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
@@ -1643,13 +1666,17 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
     f.gap(18.0 + side);
 }
 /// A line that shows how much, and the number.
-fn level(f: &mut Flow, v: f32, wide: f32) {
+fn level(f: &mut Flow, v: f32, wide: f32, col: Color) {
     let c = f.c;
     let room = wide - f.x - 29.0 - f.wide("100%", 13.0, 600).ceil();
     f.add(if room < 80.0 { 130.0 } else { room }, |ui, r| {
         let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
-        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+        let fill_w = (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 });
+        ui.p.fill(rect(b.x, b.y, fill_w, b.h), 3.0, col);
+        if v > 0.0 {
+            ui.p.circle(b.x + fill_w - 1.5, b.cy(), 5.5, col.alpha(0.28));
+        }
     });
     f.gap(12.0);
     f.sized(&percent(v), "100%", 13.0, 600, c.text);
@@ -1928,5 +1955,21 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn media_bar_span_clears_cover_and_centers_under_keys() {
+        // Resting pill: starts right after cover (48 px, cover ends at 38 px).
+        let (x0, x1) = super::media_bar_span(260.0, None, false);
+        assert_eq!((x0, x1), (48.0, 240.0));
+        // Wide hovered pill with title and controls.
+        let (x0, x1) = super::media_bar_span(300.0, Some(300.0), false);
+        assert_eq!((x0, x1), (48.0, 280.0));
+        // Compact hovered pill with cover + prev/play/next only: centered on play (110 px).
+        let (x0, x1) = super::media_bar_span(180.0, Some(180.0), false);
+        assert_eq!((x0, x1), (60.0, 160.0));
+        assert_eq!((x0 + x1) * 0.5, 110.0);
+        // Right-to-left mirrors cleanly away from cover on the right.
+        let (rx0, rx1) = super::media_bar_span(180.0, Some(180.0), true);
+        assert_eq!((rx0, rx1), (20.0, 120.0));
     }
 }

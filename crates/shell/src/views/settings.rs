@@ -965,7 +965,18 @@ fn apps(l: &mut List) {
             Some(Aside::ClickThrough) => tr("Lets clicks through"),
             None => "",
         };
-        l.switch(&st.app_name(id), sub, on, Act::Set(Rc::new(move |c| if on { c.bar.always_show.retain(|x| *x != k) } else { c.bar.always_show.push(k.clone()) })));
+        l.switch(
+            &st.app_name(id),
+            sub,
+            on,
+            Act::Set(Rc::new(move |c| {
+                if on {
+                    c.bar.always_show.retain(|x| *x != k);
+                } else if !c.bar.always_show.contains(&k) {
+                    c.bar.always_show.push(k.clone());
+                }
+            })),
+        );
     }
 }
 
@@ -1296,6 +1307,11 @@ fn ai(l: &mut List) {
 }
 
 fn feeds(l: &mut List) {
+    if cfg!(feature = "offline") {
+        l.section("Offline");
+        l.note("Network access is disabled in this offline build. Weather, remote calendars, lyrics and GitHub activity stay off.");
+        return;
+    }
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Weather"));
@@ -1352,8 +1368,12 @@ fn privacy(l: &mut List) {
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
     l.section(tr("What goes online"));
-    l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
-    l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
+    if cfg!(feature = "offline") {
+        l.note("This build is compiled completely offline: no network requests are ever made.");
+    } else {
+        l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+        l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
+    }
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
@@ -1365,16 +1385,20 @@ fn about(l: &mut List) {
     l.section(smooth_core::APP);
     let u = &st.update;
     let title = format!("{} {}", tr("Version"), Version::own());
-    let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
-    match (&u.stage, u.newer()) {
-        (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-        (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-        (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-        (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+    if cfg!(feature = "offline") {
+        l.row(&title, "Offline build (no network access)", 0.0);
+    } else {
+        let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
+        match (&u.stage, u.newer()) {
+            (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+            (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+            (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+            (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+            (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
+            (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+        }
+        l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
     }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
