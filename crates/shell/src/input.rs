@@ -1987,9 +1987,23 @@ impl App {
             }
             VK_BACK => self.st.drafts.entry(Field::Filter).or_default().delete(Move::Left),
             _ => {
-                let c = unsafe { char::from_u32(MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_CHAR) & 0xffff) };
-                let Some(c) = c.filter(|c| c.is_alphanumeric() || *c == ' ') else { return };
-                self.st.drafts.entry(Field::Filter).or_default().insert(&c.to_lowercase().to_string());
+                let mut state = [0u8; 256];
+                let mut buf = [0u16; 4];
+                let text = unsafe {
+                    let _ = GetKeyboardState(&mut state);
+                    // Alt is held during Alt+Tab; clear it unless Ctrl is down too (AltGr).
+                    if state[VK_CONTROL.0 as usize] & 0x80 == 0 {
+                        state[VK_MENU.0 as usize] = 0;
+                        state[VK_LMENU.0 as usize] = 0;
+                        state[VK_RMENU.0 as usize] = 0;
+                    }
+                    let scan = MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_VSC);
+                    // Flag 4 leaves Windows' dead-key state alone.
+                    let n = ToUnicode(k.0 as u32, scan, Some(&state), &mut buf, 4);
+                    (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+                };
+                let Some(s) = text.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == ' ')) else { return };
+                self.st.drafts.entry(Field::Filter).or_default().insert(&s.to_lowercase());
             }
         }
         self.filter_switcher();
