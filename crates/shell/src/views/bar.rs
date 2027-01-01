@@ -1229,14 +1229,32 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
+    let level = matches!(now, Pill::Volume | Pill::Light);
+    // From an upright bar it comes out over the windows, where nobody has a place to keep.
+    let free = level && st.pill_lies(ctx.monitor);
+    let wide = if !free && (level || matches!(now, Pill::Keyboard | Pill::Hint)) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
         0.0
     };
-    says(f, st, ctx, now, wide);
+    let small = level && !free && wide - 46.0 - behind(f) < LINE;
+    // Where there was nothing, it has to come out anyway.
+    if small && !(st.cfg.pill.at_rest == AtRest::Nothing && st.pill_below(ctx.monitor) == Pill::Idle) {
+        let side = (wide - PILL_H).max(0.0) / 2.0;
+        f.gap(side);
+        brief(f, st, now);
+        f.gap(side);
+    } else {
+        says(f, st, ctx, now, wide);
+    }
+}
+/// The shortest line that still shows how much. Below that a ring does.
+const LINE: f32 = 40.0;
+/// What the number behind the line takes.
+fn behind(f: &Flow) -> f32 {
+    29.0 + f.wide("100%", 13.0, 600).ceil()
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
@@ -1657,8 +1675,8 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
 /// A line that shows how much, and the number.
 fn level(f: &mut Flow, v: f32, wide: f32) {
     let c = f.c;
-    let room = wide - f.x - 29.0 - f.wide("100%", 13.0, 600).ceil();
-    f.add(if room < 80.0 { 130.0 } else { room }, |ui, r| {
+    let room = wide - f.x - behind(f);
+    f.add(if room < LINE { 130.0 } else { room }, |ui, r| {
         let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
@@ -1752,19 +1770,32 @@ mod tests {
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;
+        use smooth_core::feeds::{Sky, Weather};
         let gfx = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         let wide = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::Pill).0;
-        for name in ["Ada", "A name that takes a good deal more room"] {
+        let soon = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let check = |st: &mut State, what: &str| {
+            let rest = wide(st);
+            st.volume_until = soon;
+            assert_eq!(wide(st), rest, "volume over {what}");
+            (st.volume_until, st.light) = (None, soon.map(|t| (0.4, t)));
+            assert_eq!(wide(st), rest, "brightness over {what}");
+            st.light = None;
+        };
+        for rest in [AtRest::Greeting, AtRest::Date, AtRest::Dot] {
+            st.cfg.pill.at_rest = rest;
+            check(&mut st, &format!("{rest:?}"));
+        }
+        st.cfg.pill.at_rest = AtRest::Weather;
+        for sky in [Sky::Fog, Sky::Clear, Sky::Partly] {
+            st.weather = Some(Weather { at: (Date::new(2026, 5, 14), 989), temp: -7.0, feels: -9.0, wind: 14.0, humidity: 62.0, sky, day: true, air: None, hours: vec![], days: vec![] });
+            check(&mut st, &format!("{sky:?}"));
+        }
+        st.cfg.pill.at_rest = AtRest::Words;
+        for name in ["Hi", "Ada", "Back at two", "A name that takes a good deal more room"] {
             st.cfg.pill.words = name.into();
-            st.cfg.pill.at_rest = AtRest::Words;
-            let rest = wide(&st);
-            st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
-            assert!(wide(&st) >= rest - 0.5, "{name}");
-            if rest > 200.0 {
-                assert!((wide(&st) - rest).abs() <= 1.0, "{} is not {rest}", wide(&st));
-            }
-            st.volume_until = None;
+            check(&mut st, name);
         }
     }
     #[test]
