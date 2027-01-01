@@ -114,7 +114,9 @@ impl App {
     /// So many desktops further, but not past the last or the first one.
     pub fn next_desk(&mut self, by: isize) {
         let now = self.st.desks.shown as isize;
-        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        // Nobody may have said yet which ones there are.
+        let last = self.st.desks.all.len().saturating_sub(1) as isize;
+        let to = (now + by).clamp(0, last);
         if to != now {
             self.at_desks(|| desks::go(to - now));
         }
