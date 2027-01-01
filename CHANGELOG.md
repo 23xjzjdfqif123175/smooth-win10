@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Unreleased
+## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.
 
@@ -15,6 +15,7 @@ Only repairs this time, more than 160 of them, and most were sent in by you.
 - Windows and icons that were missing on the bar are found: windows without a title, windows that appear late, and apps that get
   their name a moment after they start.
 - Maximized windows with a title bar of their own keep their distance to the bar, and no gap is left at the edge.
+- Clicking an app goes through all of its windows. It could get stuck at the one in use, so that a minimized one never came back.
 - "End task" ends only the program whose icon was clicked.
 - An idle bar is idle on Windows 10 too. Some animations never came to rest there and kept the processor busy.
 - Smooth waits for the graphics when Windows starts, and recovers when the graphics card is reset, where it used to close or stay empty.
