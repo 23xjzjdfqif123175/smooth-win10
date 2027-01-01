@@ -578,6 +578,12 @@ fn let_click_take_front(h: HWND) {
         unsafe { SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) ^ WS_EX_NOACTIVATE.0 as i32) };
     }
 }
+/// Where a window is: `x, y, width, height`.
+pub fn bounds(h: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {

@@ -2206,6 +2206,7 @@ impl App {
                 }
             }
             for s in &mut self.screens {
+                s.put_back();
                 s.check_strip(&self.st);
                 s.settle();
             }

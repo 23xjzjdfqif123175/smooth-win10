@@ -1410,6 +1410,17 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    /// Windows may move or resize our windows while the session is locked. Then the bar is seen in one place and takes its clicks
+    /// in another.
+    pub fn put_back(&self) {
+        let r = strip_rect(&self.m, self.edge, self.reach);
+        let b = self.input_bounds;
+        for (h, x, y, w, deep) in [(self.show, r.left, r.top, r.right - r.left, r.bottom - r.top), (self.input, self.m.x + b.0, self.m.y + b.1, b.2, b.3)] {
+            if win::bounds(h).is_some_and(|now| now != (x, y, w, deep)) {
+                win::place(h, x, y, w, deep);
+            }
+        }
+    }
     fn span(&mut self, deep: i32) {
         if deep != self.reach {
             self.reach = deep;
