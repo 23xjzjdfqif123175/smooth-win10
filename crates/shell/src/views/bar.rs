@@ -157,7 +157,14 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
+    let whole = ui.out.spots.len();
     island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    // The highlights inside are as round as the island around them. Those in the pill stay: some of its buttons have a shape of their own.
+    if i != Island::Pill {
+        for s in &mut ui.out.spots[whole..] {
+            s.glow = s.glow.map(|r| r * st.cfg.look.corners / 100.0);
+        }
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -1086,7 +1093,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
             if alert {
-                ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));
+                ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0 * st.cfg.look.corners / 100.0, c.warn.alpha(0.22));
             }
             if let Some(p) = progress {
                 // The dot grows along a line below it, or next to it from the bottom up. It comes first, since each goes
@@ -1767,6 +1774,28 @@ mod tests {
         st.track.as_mut().unwrap().playing = false;
         assert!(!singing(&st) && !lyric_room(&st), "a paused song goes back to its title");
     }
+
+    #[test]
+    fn highlights_are_as_round_as_the_island() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.recycle_bin = true;
+        let ctx = crate::ui::tests::screen(1080.0);
+        let mut glows = |i, corners| {
+            st.cfg.look.corners = corners;
+            let out = easel.draw(&st, ctx, (400.0, H), |ui| draw(ui, i));
+            out.spots.iter().filter_map(|s| s.glow).collect::<Vec<_>>()
+        };
+        // The pill is one button, the others hold several.
+        for i in [Island::Pill, Island::Apps, Island::Status] {
+            let full = glows(i, 100.0);
+            assert!(!full.is_empty() && full.iter().all(|r| *r > 0.0), "{i:?} {full:?}");
+            assert_eq!(glows(i, 50.0), full.iter().map(|r| r * 0.5).collect::<Vec<_>>(), "{i:?}");
+            assert!(glows(i, 0.0).iter().all(|r| *r == 0.0), "{i:?}");
+        }
+    }
+
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;
