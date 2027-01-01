@@ -93,7 +93,9 @@ pub fn watch(post: Post<Desks>) -> Option<Watch> {
     util::thread("desks", move || unsafe {
         let mut key = HKEY::default();
         let Some(changed) = Event::new() else { return };
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(EXPLORER), None, KEY_NOTIFY, &mut key).is_err() {
+        // Windows 11 has both in one place. Explorer writes to the one above it all the time, which is no news to us.
+        let apart = util::reg_bytes(HKEY_CURRENT_USER, PLACE, "CurrentVirtualDesktop").is_none();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(if apart { EXPLORER } else { PLACE }), None, KEY_NOTIFY, &mut key).is_err() {
             return;
         }
         let mut last = None;

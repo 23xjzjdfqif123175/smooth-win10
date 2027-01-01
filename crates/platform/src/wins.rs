@@ -726,7 +726,7 @@ fn detached_core(w: HWND) -> Option<HWND> {
     if (unsafe { !IsIconic(w).as_bool() } && !cloaked(w)) || class(w) != "ApplicationFrameWindow" || unsafe { FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None).is_ok() } {
         return None;
     }
-    let aumid = window_aumid(w)?;
+    let aumid = window_aumid(w).ok()??;
     let glom = unsafe { GetPropW(w, w!("LastSetGlomIdForReconstitution")).0 as isize };
     let name = title(id(w));
     let cores: Vec<_> = all()
