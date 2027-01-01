@@ -843,6 +843,21 @@ pub fn behind_desktop() -> Vec<isize> {
     std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
 }
 
+/// Is the desktop itself what one sees on that screen? It can be in front without being above the full-screen windows in the order.
+pub fn desktop_shown(q: Rect) -> bool {
+    let desktop = |w: HWND| matches!(class(w).as_str(), "Progman" | "WorkerW");
+    unsafe {
+        if !desktop(GetForegroundWindow()) {
+            return false;
+        }
+        // One point may be under a widget or a small window that stayed.
+        [(0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].into_iter().any(|(x, y)| {
+            let at = POINT { x: (q.x + q.w * x) as i32, y: (q.y + q.h * y) as i32 };
+            desktop(GetAncestor(WindowFromPoint(at), GA_ROOT))
+        })
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -1373,7 +1388,6 @@ mod tests {
             }
         }
     }
-
 
     #[test]
     fn a_helper_process_counts_as_the_same_app() {
