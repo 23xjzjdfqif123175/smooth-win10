@@ -86,6 +86,12 @@ fn brings_nothing(a: &Act) -> bool {
     )
 }
 
+/// The window of an app that comes after the one in use: the one at the very back, so that clicking again goes through all of them.
+/// The one in use can be at the back itself, when another window was put above it without getting the keyboard.
+fn after(windows: &[isize], active: isize) -> isize {
+    windows.iter().rev().copied().find(|h| *h != active).unwrap_or(active)
+}
+
 impl App {
     /// Switch something of the network on or off. Answers from before that do not count.
     fn switch(&mut self, c: net::Cmd) {
@@ -818,9 +824,8 @@ impl App {
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
-            Some(_) => {
-                // The one at the very back comes next, so clicking again goes through all of them.
-                self.pick_window(*w.last().unwrap());
+            Some(i) => {
+                self.pick_window(after(w, w[i]));
                 self.poke(id, Poke::Hop(STEP));
             }
             None => {
@@ -1150,7 +1155,13 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::named;
+    use super::{after, named};
+    #[test]
+    fn a_click_goes_to_another_window() {
+        assert_eq!(after(&[1, 2, 3], 1), 3, "the one at the back");
+        assert_eq!(after(&[3, 1, 2], 2), 1, "not the one in use, wherever it is");
+        assert_eq!(after(&[1], 1), 1);
+    }
     #[test]
     fn a_link_is_named_without_what_it_may_hide() {
         assert_eq!(named("https://zoom.example/j/123?pwd=secret"), "zoom.example");
