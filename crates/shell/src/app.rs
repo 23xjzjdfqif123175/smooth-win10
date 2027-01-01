@@ -469,7 +469,7 @@ impl App {
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
-        let gfx = Gfx::new()?;
+        let gfx = patiently(Gfx::new)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
@@ -608,7 +608,10 @@ impl App {
         crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
-        a.build()?;
+        patiently(|| {
+            a.gfx.recover();
+            a.build()
+        })?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -3914,6 +3917,17 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+/// Right after the computer has started the graphics may not be ready yet.
+fn patiently<T>(mut make: impl FnMut() -> Result<T>) -> Result<T> {
+    for _ in 0..10 {
+        if let Ok(made) = make() {
+            return Ok(made);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    make()
 }
 
 /// The windows that can cover something. `behind`: those the desktop was raised over.
