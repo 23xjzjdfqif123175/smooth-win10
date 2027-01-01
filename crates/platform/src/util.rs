@@ -571,6 +571,60 @@ pub fn foreground(w: HWND) {
     }
 }
 
+/// Take over what was changed in the variables of the user and the system. What is started from here gets ours.
+pub fn renew_environment() {
+    use windows::Win32::Security::*;
+    use windows::Win32::System::Environment::*;
+    /// The names from last time, to know which ones are gone since.
+    static LAST: Mutex<Vec<String>> = Mutex::new(vec![]);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let vars = unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut t).is_err() {
+            return;
+        }
+        let mut block = std::ptr::null_mut();
+        let made = CreateEnvironmentBlock(&mut block, Some(t), false);
+        let _ = CloseHandle(t);
+        if made.is_err() {
+            return;
+        }
+        let vars = variables(block as *const u16);
+        let _ = DestroyEnvironmentBlock(block);
+        vars
+    };
+    let set = |k: &str, v: Option<&str>| unsafe {
+        let value = v.map(HSTRING::from);
+        let _ = SetEnvironmentVariableW(&HSTRING::from(k), value.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())));
+    };
+    for k in last.iter().filter(|k| !vars.iter().any(|(n, _)| n.eq_ignore_ascii_case(k))) {
+        set(k, None);
+    }
+    for (k, v) in &vars {
+        set(k, Some(v));
+    }
+    *last = vars.into_iter().map(|(k, _)| k).collect();
+}
+/// Takes apart lines of `NAME=value`, each with a zero at its end and an empty one after the last.
+///
+/// # Safety
+/// `p` has to point at such a block.
+unsafe fn variables(mut p: *const u16) -> Vec<(String, String)> {
+    let mut out = vec![];
+    unsafe {
+        while *p != 0 {
+            let start = PCWSTR(p);
+            let line = start.as_wide();
+            p = p.add(line.len() + 1);
+            // The folder of each drive is kept under names that begin with the sign itself.
+            if let Some((k, v)) = String::from_utf16_lossy(line).split_once('=').filter(|(k, _)| !k.is_empty()) {
+                out.push((k.into(), v.into()));
+            }
+        }
+    }
+    out
+}
+
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -969,5 +1023,18 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn variables_are_taken_apart() {
+        let block: Vec<u16> = "=C:=C:\\x\0PATH=a;b=c\0EMPTY=\0\0".encode_utf16().collect();
+        let of = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(unsafe { super::variables(block.as_ptr()) }, [of("PATH", "a;b=c"), of("EMPTY", "")]);
+    }
+    #[test]
+    fn the_environment_is_renewed() {
+        std::env::set_var("SMOOTH_OWN", "1");
+        super::renew_environment();
+        assert_eq!(std::env::var("SMOOTH_OWN").as_deref(), Ok("1"), "what only we have stays");
+        assert!(std::env::var("PATH").is_ok_and(|p| p.to_lowercase().contains("system32")));
     }
 }

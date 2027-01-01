@@ -1358,6 +1358,8 @@ impl App {
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
+            // Each of our windows hears about it, but that is quickly done.
+            Ev::Environment => util::thread("environment", util::renew_environment),
             Ev::Display => self.after(Tick::Display, 400),
             Ev::TimeChange => {
                 self.after(Tick::Minute, 0);
