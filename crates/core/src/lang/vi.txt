@@ -904,7 +904,6 @@ So this is {} again = Đã quay lại phiên bản {}
 GitHub does not answer = GitHub không phản hồi
 What arrived is not what was published = Tệp tải về không khớp với tệp đã phát hành
 Smooth cannot change its own file: = Smooth không thể thay thế tệp thực thi:
-Smooth cannot change its own file: = Smooth không thể thay đổi tệp của chính nó:
 The new version does not start on this computer = Phiên bản mới không khởi động được trên máy tính này
 All = Tất cả
 Pictures = Hình ảnh
