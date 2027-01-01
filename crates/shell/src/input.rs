@@ -1804,7 +1804,7 @@ impl App {
             }
         };
         match k {
-            Key::Language => self.look_at_keyboard(),
+            Key::Language => self.language_key(),
             Key::Win => toggle(self, What::Start, true),
             Key::System => {
                 let here = self.here();
