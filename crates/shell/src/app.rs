@@ -477,6 +477,11 @@ fn with_saver(b: Option<power::Battery>, told: u8) -> Option<power::Battery> {
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
+/// Both the pill and the player omit the progress line when the length is unknown.
+fn progress_moves(playing: bool, position: f64, duration: f64) -> bool {
+    playing && duration > 0.0 && position < duration
+}
+
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
     format!("{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist))
@@ -928,7 +933,7 @@ impl App {
                     ms + 2
                 },
             );
-        } else if (card || self.progress()) && playing {
+        } else if (card || self.progress()) && self.st.track.as_ref().is_some_and(|t| progress_moves(t.playing, t.now(), t.duration)) {
             self.after(Tick::Second, 1000);
         }
         let light = self.tells_brightness();
@@ -1005,7 +1010,8 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
                 }
-                let song = self.progress() || self.music_card();
+                // Include the final tick that draws the completed line, even when no further tick is due.
+                let song = self.st.track.as_ref().is_some_and(|t| t.playing && t.duration > 0.0) && (self.progress() || self.music_card());
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
@@ -4140,6 +4146,15 @@ mod tests {
         assert!(!lost_to_nobody(ms(400), false, false));
         assert!(!lost_to_nobody(ms(5000), true, false));
         assert!(!lost_to_nobody(None, true, false));
+    }
+
+    #[test]
+    fn progress_ticks_only_while_a_line_can_move() {
+        assert!(!progress_moves(true, 10.0, 0.0));
+        assert!(!progress_moves(false, 10.0, 60.0));
+        assert!(!progress_moves(true, 60.0, 60.0));
+        assert!(progress_moves(true, 59.9, 60.0));
+        assert!(progress_moves(true, 0.0, 60.0));
     }
 
     #[test]
